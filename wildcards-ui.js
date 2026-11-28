@@ -1215,6 +1215,10 @@ function wcOpenTemplates() {
     m.foot.append(
       wcEl("button", { title: "How templates, lists and rolling work", onclick: () => wcOpenHelp("templates") }, "📖 Help"),
       wcEl("button", { title: "Build a template step by step from the wildcard lists", onclick: () => wcOpenWizard() }, "🧭 Template wizard"),
+      (() => { const f = wcEl("input", { type: "file", multiple: true, accept: ".json,.zip", style: { display: "none" }, onchange: () => { if (typeof wcImportTemplateFiles === "function") wcImportTemplateFiles(Array.from(f.files)); f.value = ""; } });
+        m.body.append(f);
+        return wcEl("button", { title: "Import templates from a .json or .zip file (with the lists they use, if the file has them)", onclick: () => f.click() }, "⬆ Import"); })(),
+      wcEl("button", { title: "Save templates to a file to back up or share — with the lists they use and their previews", onclick: () => { if (typeof wcOpenTemplateExport === "function") wcOpenTemplateExport(); } }, "⬇ Export…"),
       wcEl("button", { onclick: () => wcOpenTemplateEditor(null) }, "＋ New template"),
       wcEl("button", { title: "Render one picture per template with your ComfyUI workflow and use it as the template's preview", onclick: () => { if (typeof wcRenderPreviews === "function") wcRenderPreviews(); } }, "🖼 Render previews"),
       wcEl("button", { title: "Hide the templates; the lists stay", onclick: () => wcCloseModal("wcTplOverlay") }, "Hide templates"),
@@ -1304,6 +1308,7 @@ function wcRenderTemplates() {
     wcEl("div", { class: "wc-row" },
       wcEl("button", { class: "ghost", onclick: () => wcSampleTemplate(t) }, "Sample"),
       wcEl("button", { class: "ghost", onclick: () => wcOpenTemplateEditor(t) }, "Edit"),
+      wcEl("button", { class: "ghost", title: "Export this template to a file (with the lists it uses and its preview)", onclick: () => { if (typeof wcExportTemplates === "function") wcExportTemplates([t]); } }, "⬇"),
       wcEl("button", { class: "ghost", title: "Set a preview image for this template", onclick: e => wcPreviewMenu(t, e.currentTarget) }, "🖼"),
       wcEl("button", { class: "ghost", onclick: () => { const c = JSON.parse(JSON.stringify(t)); c.id = wcNewId(t.name + "-copy"); c.name = t.name + " (copy)"; wcSaveTemplate(c); wcRenderTemplates(); } }, "Duplicate"),
       t.builtin ? (t.modified ? wcEl("button", { class: "ghost", onclick: () => { if (confirm(`Reset “${t.name}” to the built-in version?`)) { wcRestoreTemplate(t.id); wcRenderTemplates(); } } }, "Reset") : null)

@@ -290,7 +290,7 @@ Your setup comes back when it's done. The renders also land in History. Cancel i
 function wcTemplateStrings(t) {
   const out = [];
   const walk = v => { if (typeof v === "string") out.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
-  walk([t.global, t.element, t.vars, t.formats]);
+  walk([t.global, t.element, t.vars, t.formats, t.cast]);   // the cast rolls from lists too
   return out;
 }
 // -> [{ ref, lists: [full names], found }]
