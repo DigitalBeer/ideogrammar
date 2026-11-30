@@ -1333,7 +1333,8 @@ function normElWild(w) {
   if (typeof w.descBase === "string") o.descBase = w.descBase;   // desc before a template's prefix/suffix
   if (typeof w.palRolled === "string") o.palRolled = w.palRolled;   // palette a roll set (cleared by the next roll)
   if (w.cast && typeof w.cast === "object" && typeof w.cast.tpl === "string") o.cast = { ...w.cast };
-  if (Array.isArray(w.owned)) o.owned = w.owned.filter(p => typeof p === "string");   // style fields the applied template filled in   // added by a template's cast (wildcards-cast.js)
+  if (Array.isArray(w.owned)) o.owned = w.owned.filter(p => typeof p === "string");   // style fields the applied template filled in
+  if (Array.isArray(w.mine) && w.mine.length) o.mine = w.mine.filter(p => typeof p === "string");   // fields you typed yourself   // added by a template's cast (wildcards-cast.js)
   return o;
 }
 function normWild(w) {
@@ -1348,13 +1349,14 @@ function normWild(w) {
     ...(typeof w.palRolled === "string" ? { palRolled: w.palRolled } : {}),
     ...(typeof w.setting === "string" ? { setting: w.setting } : {}),   // "Setting: …" sentence copied from a rolled background
     ...(Array.isArray(w.owned) ? { owned: w.owned.filter(p => typeof p === "string") } : {}),   // fields the applied template filled in
-    ...(w.autoVars && typeof w.autoVars === "object" ? { autoVars: normStrMap(w.autoVars) } : {})   // a list rolled once for Background and Environment
+    ...(w.autoVars && typeof w.autoVars === "object" ? { autoVars: normStrMap(w.autoVars) } : {}),   // a list rolled once for Background and Environment
+    ...(Array.isArray(w.mine) && w.mine.length ? { mine: w.mine.filter(p => typeof p === "string") } : {})   // fields you typed yourself: templates leave them alone
   };
 }
 // Editor-only wildcard data worth saving with an element.
 function elWildOut(e) {
   const w = e.wild || {};
-  return (Object.keys(w.src || {}).length || w.templateId || typeof w.descBase === "string" || w.cast) ? JSON.parse(JSON.stringify(w)) : (w.key ? { key: w.key } : undefined);
+  return (Object.keys(w.src || {}).length || w.templateId || typeof w.descBase === "string" || w.cast || (w.mine && w.mine.length)) ? JSON.parse(JSON.stringify(w)) : (w.key ? { key: w.key } : undefined);
 }
 
 function defaultState() {
@@ -3500,7 +3502,7 @@ async function generateSetup(opts = {}) {
   if (extract === "composition" || extract === "style") {
     return proposeChange({ label: extract === "style" ? "Style from image" : "Composition from image", detail: guide || userPrompt, review, builds: results.map(parsed => prev => applyLLMLayout(parsed, prev, true)) });
   }
-  const applied = await proposeChange({ label: "Generate: " + short(userPrompt || "from image", 50), detail: userPrompt || "(from the reference image)", review, builds: results.map(parsed => prev => { applyLLMLayout(parsed, prev, false); if (typeof wcLinkGenerated === "function") wcLinkGenerated(state); }) });
+  const applied = await proposeChange({ label: "Generate: " + short(userPrompt || "from image", 50), detail: userPrompt || "(from the reference image)", review, builds: results.map(parsed => prev => { applyLLMLayout(parsed, prev, false); if (typeof wcLinkGenerated === "function") wcLinkGenerated(state, parsed, userPrompt); }) });
   if (!applied) return false;
   sourceImageDataUrl = image || null;   // remember it so renders can compare against the reference
   sourceImageRef = null;

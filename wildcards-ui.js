@@ -67,6 +67,18 @@ const WCS_PALFOLLOW_KEY = "ideogrammar.wcPaletteFollow";
 let wcPaletteFollow = wcLoad(WCS_PALFOLLOW_KEY, true) !== false;
 const WCS_SETFOLLOW_KEY = "ideogrammar.wcSettingFollow";
 let wcSettingFollow = wcLoad(WCS_SETFOLLOW_KEY, true) !== false;
+// Per-element Camera and Lens only make sense when each element is its own shot
+// (collage, comic panels, a screen or photo inside the picture). Hidden unless
+// this is on or the field already has a value.
+const WCS_COMPOSITE_KEY = "ideogrammar.wcComposite";
+let wcComposite = wcLoad(WCS_COMPOSITE_KEY, false) === true;
+const WC_SHOT_KEYS = ["camera", "lens"];
+function wcShowShotField(k, value) { return !WC_SHOT_KEYS.includes(k) || wcComposite || !!String(value || "").trim(); }
+function wcSetComposite(on) { wcComposite = !!on; wcSave(WCS_COMPOSITE_KEY, wcComposite); if (typeof render === "function") render(); }
+function wcCompositeToggle(onChange, cls) {
+  const c = wcEl("input", { type: "checkbox", checked: wcComposite, onchange: () => { wcSetComposite(c.checked); if (onChange) onChange(c.checked); } });
+  return wcEl("label", { class: "toggle wc-composite " + (cls || ""), title: "Each element is its own shot (collage, comic panels, a screen or photo inside the picture): show Camera and Lens per element. A single photo has one camera — set it for the whole image." }, c, " Composite image: camera & lens per element");
+}
 const WCS_STRIP_KEY = "ideogrammar.wcStripWords";
 let wcStripWords = wcLoad(WCS_STRIP_KEY, true) !== false;
 // The palette of the starting example: replaced when a template is applied, so it can't tint every render.
@@ -327,14 +339,16 @@ function wcStripPose(text) {
   return s || text;
 }
 // Before a template takes over: drop from a description what the template decides.
-function wcCleanForTemplate(text, tpl) {
+// keep: what the user specified themselves ("wardrobe", "background", "pose") — never stripped.
+function wcCleanForTemplate(text, tpl, keep) {
   if (!text || !tpl || !wcStripWords) return text;
   const T = wcTemplateFor(tpl, aiTarget()), G = T.global || {}, E = T.element || {};
+  keep = keep || new Set();
   let s = text;
-  if (E.wardrobe) s = wcStripWearing(s);
-  if (G.background) s = wcStripSetting(s);
+  if (E.wardrobe && !keep.has("wardrobe")) s = wcStripWearing(s);
+  if (G.background && !keep.has("background")) s = wcStripSetting(s);
   if (G.aesthetics || G.medium || G.art_style || G.photo) s = wcStripStyle(s);
-  if (E.pose) s = wcStripPose(s);
+  if (E.pose && !keep.has("pose")) s = wcStripPose(s);
   return s;
 }
 // Colours picked from a colour list become the palette of the element (or the
@@ -598,20 +612,23 @@ function wcApplyTemplateTo(st, tpl, { image = true, elementKeys = null } = {}) {
     for (const path of wcTemplateOwned(st.wild, "global")) {
       const k = path === "background" ? "background" : path.slice(6);
       if (path === "background" ? G.background !== undefined : G[k] !== undefined) continue;
+      if (wcIsMine(st.wild, path)) continue;   // you typed it: stays
       delete st.wild.src[path];
       if (path === "background") st.background = ""; else st.style_description[k] = "";
     }
     st.wild.autoVars = {};
     for (const [ref, v] of Object.entries(shared)) st.wild.autoVars[v] = "__" + ref + "__";
-    for (const k of WC_TPL_GLOBAL_KEYS) if (G[k] !== undefined) setGlobal("style." + k, () => { st.style_description[k] = G[k]; });
-    if (G.background !== undefined) setGlobal("background", () => { st.background = share(G.background); });
+    for (const k of WC_TPL_GLOBAL_KEYS) if (G[k] !== undefined && !wcIsMine(st.wild, "style." + k)) setGlobal("style." + k, () => { st.style_description[k] = G[k]; });
+    if (G.background !== undefined && !wcIsMine(st.wild, "background")) setGlobal("background", () => { st.background = share(G.background); });
     st.wild.owned = [...WC_TPL_GLOBAL_KEYS.filter(k => G[k]).map(k => "style." + k), ...(G.background ? ["background"] : [])];
     if (Array.isArray(G.color_palette) && G.color_palette.length) st.style_description.color_palette = G.color_palette.map(c => String(c).toUpperCase());
     else if (wcIsLeftoverPalette(st.style_description.color_palette, st.wild && st.wild.palRolled)) { st.style_description.color_palette = []; if (st.wild) delete st.wild.palRolled; }   // drop the example's or an old roll's palette
     // The template owns the look, the place and the clothes: take them out of the description so they can't outvote it.
     if (!st.wild.src.hld) {
-      if (typeof st.wild.hldBase === "string") st.wild.hldBase = wcCleanForTemplate(wcWithoutSetting(st.wild.hldBase, st.wild.setting), tpl);
-      else st.high_level_description = wcCleanForTemplate(wcWithoutSetting(st.high_level_description, st.wild.setting), tpl);
+      const keep = new Set([...(wcIsMine(st.wild, "background") ? ["background"] : []),
+        ...["wardrobe", "pose"].filter(k => st.elements.some(e => wcIsMine(e.wild, "style." + k)))]);
+      if (typeof st.wild.hldBase === "string") st.wild.hldBase = wcCleanForTemplate(wcWithoutSetting(st.wild.hldBase, st.wild.setting), tpl, keep);
+      else st.high_level_description = wcCleanForTemplate(wcWithoutSetting(st.high_level_description, st.wild.setting), tpl, keep);
     }
     if (G.hld_suffix || typeof st.wild.hldBase === "string") {
       const baseText = wcWithoutSetting(typeof st.wild.hldBase === "string" ? st.wild.hldBase : st.high_level_description, st.wild.setting);   // the setting sentence goes back on the end after the roll
@@ -634,12 +651,13 @@ function wcApplyTemplateTo(st, tpl, { image = true, elementKeys = null } = {}) {
     el.wild = el.wild || normElWild();
     // Switching templates: drop the fields the previous template filled in.
     const prevT = el.wild.templateId && el.wild.templateId !== tpl.id ? wcGetTemplate(el.wild.templateId) : null;
-    if (prevT) for (const k of ELEMENT_STYLE_KEYS) if (prevT.element && prevT.element[k]) { delete el.style[k]; delete el.wild.src["style." + k]; }
-    for (const path of wcTemplateOwned(el.wild, "element")) { const k = path.slice(6); if (!E[k]) { delete el.style[k]; delete el.wild.src[path]; } }   // also an earlier version of this template
+    if (prevT) for (const k of ELEMENT_STYLE_KEYS) if (prevT.element && prevT.element[k] && !wcIsMine(el.wild, "style." + k)) { delete el.style[k]; delete el.wild.src["style." + k]; }
+    for (const path of wcTemplateOwned(el.wild, "element")) { const k = path.slice(6); if (!E[k] && !wcIsMine(el.wild, path)) { delete el.style[k]; delete el.wild.src[path]; } }   // also an earlier version of this template
     el.wild.templateId = tpl.id;
     if (wcIsLeftoverPalette(el.color_palette, el.wild.palRolled)) { el.color_palette = []; delete el.wild.palRolled; }   // drop the example's or an old roll's palette
     for (const k of ELEMENT_STYLE_KEYS) {
       if (E[k] == null || E[k] === "") continue;
+      if (wcIsMine(el.wild, "style." + k)) continue;   // you typed it (or your Generate prompt said it): stays
       el.style[k] = k === "environment" ? share(E[k]) : E[k];
       delete el.wild.src["style." + k];
     }
@@ -647,8 +665,9 @@ function wcApplyTemplateTo(st, tpl, { image = true, elementKeys = null } = {}) {
     // Tags from an earlier scene that name a place ("school setting") fight the rolled background.
     if (G.background && Array.isArray(el.tags)) el.tags = el.tags.filter(t => !wcIsPlaceTag(t));
     if (!el.wild.src.desc) {   // the same for each styled element's own description
-      if (typeof el.wild.descBase === "string") el.wild.descBase = wcCleanForTemplate(el.wild.descBase, tpl);
-      else if (el.desc) el.desc = wcCleanForTemplate(el.desc, tpl);
+      const keep = new Set([...["wardrobe", "pose"].filter(k => wcIsMine(el.wild, "style." + k)), ...(wcIsMine(st.wild, "background") ? ["background"] : [])]);
+      if (typeof el.wild.descBase === "string") el.wild.descBase = wcCleanForTemplate(el.wild.descBase, tpl, keep);
+      else if (el.desc) el.desc = wcCleanForTemplate(el.desc, tpl, keep);
     }
     if (E.desc_prefix || E.desc_suffix || typeof el.wild.descBase === "string") {
       const baseText = typeof el.wild.descBase === "string" ? el.wild.descBase : el.desc;
@@ -754,7 +773,8 @@ function wcGenerateIngredients() {
   const feel = ["aesthetics", "medium", "art_style", "hld_suffix"].map(k => r.values["g." + k]).filter(Boolean);
   const aspects = wcTemplateAspects(tpl);
   let s = `Follow the “${tpl.name}” style template` + (feel.length ? ` (${feel.join("; ")})` : "") + ".";
-  if (aspects.length) s += ` The template fills in ${aspects.join(", ")} by itself on every render. Do NOT describe any of those anywhere — not in high_level_description, not in background, not in any element's desc, and leave the elements' "style" objects out. In particular never say what anyone is wearing. Each element's desc says only who or what it is, what it is doing, and what it holds.`;
+  if (aspects.length) s += ` The template fills in ${aspects.join(", ")} by itself on every render. Do NOT invent any of those: leave them out of high_level_description, background, every element's desc and the elements' "style" objects. ` +
+    `EXCEPTION — the user's own description wins: if the description itself states one of them (what someone wears, where it is, the time of day or weather, the lighting, a pose), keep exactly that, written in the matching field — an element's "style" (wardrobe, pose, environment, lighting, mood), "background", or style_description.lighting — and list each such field in a top-level "user_specified" array, e.g. ["elements[0].style.wardrobe", "background"]. List ONLY things the user's words actually say. Each element's desc says who or what it is, what it is doing and what it holds.`;
   const cast = typeof wcCastSummary === "function" ? wcCastSummary(tpl) : "";
   if (cast) s += ` The template also adds these elements by itself: ${cast}. Do not add them as elements and do not mention them.`;
   if (tpl.llmNotes) s += " " + tpl.llmNotes;
@@ -808,10 +828,34 @@ function wcStripWearing(text) {
   const re = new RegExp(",?\\s*\\b(?:wearing|dressed in|clad in|clothed in)\\b[^.;]*?(?=(?:,\\s*|\\s+)(?:" + verbs + ")\\b|[.;]|$)", "gi");
   return String(text).replace(re, "").replace(/\s+,/g, ",").replace(/,\s*,/g, ",").replace(/,(\s*(?:is|are|was|were)\b)/gi, "$1").replace(/\s{2,}/g, " ").trim();
 }
-function wcLinkGenerated(st) {
-  if (st.wild) { delete st.wild.hldBase; delete st.wild.setting; if (st.wild.src) delete st.wild.src.hld; }   // the old setup's description text isn't the new one's
+// parsed: the model's reply; userText: what the user typed. Fields the user's
+// own words specified ("user_specified") become theirs, so the template fills
+// only the rest. A claimed field counts only if its value shares a word with
+// what the user typed (so the model can't keep its own inventions this way).
+function wcLinkGenerated(st, parsed, userText) {
+  if (st.wild) { delete st.wild.hldBase; delete st.wild.setting; delete st.wild.mine; if (st.wild.src) delete st.wild.src.hld; }   // the old setup's description text isn't the new one's
   const tpl = wcGenTemplate();
   if (!tpl) return false;
+  const said = new Set(String(userText || "").toLowerCase().match(/[a-z][a-z'-]{3,}/g) || []);
+  const fromUser = v => (String(v || "").toLowerCase().match(/[a-z][a-z'-]{3,}/g) || []).some(w => said.has(w) || said.has(w.replace(/s$/, "")) || said.has(w + "s"));
+  const kept = [];
+  for (const raw of (parsed && Array.isArray(parsed.user_specified) ? parsed.user_specified : [])) {
+    const p = String(raw).replace(/\s+/g, "");
+    let m = /^elements\[(\d+)\]\.style\.(\w+)$/.exec(p);
+    if (m) {
+      const el = st.elements[+m[1]], k = m[2];
+      if (el && ELEMENT_STYLE_KEYS.includes(k) && el.style && el.style[k] && fromUser(el.style[k])) {
+        el.wild = el.wild || normElWild(); el.wild.mine = Array.from(new Set([...(el.wild.mine || []), "style." + k])); kept.push(k);
+      }
+      continue;
+    }
+    m = /^(?:compositional_deconstruction\.)?background$/.exec(p) ? ["", "background"] : /^style_description\.(\w+)$/.exec(p);
+    if (m) {
+      const path = m[1] === "background" ? "background" : "style." + m[1];
+      const f = WC_GLOBAL_FIELDS.find(f => f.path === path);
+      if (f && f.get(st) && fromUser(f.get(st))) { st.wild = st.wild || normWild(); st.wild.mine = Array.from(new Set([...(st.wild.mine || []), path])); kept.push(m[1]); }
+    }
+  }
   wcApplyTemplateTo(st, tpl);   // also strips clothes, place and look words the model wrote anyway (wcCleanForTemplate)
   wcRollInto(st, { newSeed: true, onlyUnresolved: true });
   return true;
@@ -941,9 +985,63 @@ function wcFieldInfo(path) {
   if (!el || !f) return null;
   return { path, label: wcPathLabel(path), cur: f.get(el), src: el.wild.src[f.key] || "", setSrc: v => { if (v) el.wild.src[f.key] = v; else delete el.wild.src[f.key]; } };
 }
+/* ---- Your words win ----------------------------------------------------
+   Typing your own text into a field a template rolls makes it yours: it
+   stops rolling and the template leaves it alone (on roll, re-apply and
+   Generate). w.mine lists those fields (st.wild for the image, el.wild per
+   element); ✎ on the field lets the template roll it again. */
+function wcMineRef(path, st) {
+  st = st || state;
+  if (WC_GLOBAL_FIELDS.some(f => f.path === path)) return { w: st.wild, key: path, tplId: st.wild && st.wild.templateId, level: "global" };
+  const m = /^e:([^.]+)\.(.+)$/.exec(path);
+  const el = m && st.elements.find(e => e.wild && e.wild.key === m[1]);
+  return el ? { w: el.wild, key: m[2], tplId: el.wild.templateId, level: "element", el } : null;
+}
+function wcIsMine(w, key) { return !!(w && Array.isArray(w.mine) && w.mine.includes(key)); }
+// Called as you type in a field. Returns true when the field's badge should change.
+function wcMarkMine(path, value) {
+  const r = wcMineRef(path);
+  if (!r || !r.w || path === "hld") return false;
+  const before = wcIsMine(r.w, r.key) + "|" + !!(r.w.src && r.w.src[r.key]);
+  const v = String(value || "").trim();
+  if (!v || WC.hasSyntax(v)) r.w.mine = (r.w.mine || []).filter(k => k !== r.key);   // empty, or wildcards: rolls again
+  else {
+    if (r.w.src) delete r.w.src[r.key];
+    r.w.mine = Array.from(new Set([...(r.w.mine || []), r.key]));
+  }
+  if (r.w.mine && !r.w.mine.length) delete r.w.mine;
+  return before !== wcIsMine(r.w, r.key) + "|" + !!(r.w.src && r.w.src[r.key]);
+}
+// ↺ Let the template roll this field again.
+function wcReleaseMine(path) {
+  const next = cloneState(state);
+  const r = wcMineRef(path, next);
+  if (!r) return;
+  r.w.mine = (r.w.mine || []).filter(k => k !== r.key);
+  if (!r.w.mine.length) delete r.w.mine;
+  const tpl = wcGetTemplate(r.tplId), T = tpl ? wcTemplateFor(tpl, aiTarget()) : null;
+  const k = r.key === "background" ? "background" : r.key.replace(/^style\./, "");
+  const src = T ? (r.level === "global" ? (T.global || {})[k] : (T.element || {})[k]) : "";
+  if (src) {
+    r.w.src = r.w.src || {};
+    r.w.src[r.key] = src;
+    const f = r.level === "global" ? WC_GLOBAL_FIELDS.find(f => f.path === path) : WC_EL_FIELDS.find(f => f.key === r.key);
+    f.set(r.level === "global" ? next : r.el, src);
+    wcRollInto(next, { onlyPaths: new Set([path]) });
+  }
+  wcCommit(next, (src ? "Template rolls " : "Not yours: ") + wcPathLabel(path).toLowerCase());
+  toast(src ? `The template rolls ${wcPathLabel(path).toLowerCase()} again` : "Released — no template sets this field, so it keeps its text", "ok");
+}
 function wcBadgeFor(path) {
   const info = wcFieldInfo(path);
   if (!info) return null;
+  const mr = wcMineRef(path);
+  if (mr && wcIsMine(mr.w, mr.key) && !WC.hasSyntax(info.cur)) {
+    const b = wcEl("button", { class: "wc-badge mine", type: "button", title: "Your text — rolls and templates leave it alone. Click to let the template roll it again.",
+      onclick: e => { e.stopPropagation(); if (confirm(`Let the template roll “${info.label}” again? Your text in it will be replaced.`)) wcReleaseMine(path); } }, "✎ yours");
+    b.dataset.path = path;
+    return b;
+  }
   const live = WC.hasSyntax(info.cur), hasSrc = !!info.src;
   if (!live && !hasSrc) return null;
   const b = wcEl("button", {
@@ -965,6 +1063,12 @@ function wcDecorateForm() {
     if (b) input.insertAdjacentElement("afterend", b);
   }
 }
+// Typing in an image-level field the template rolls makes it yours (see wcMarkMine).
+document.addEventListener("input", e => {
+  const f = e.target && e.target.id && WC_GLOBAL_FIELDS.find(f => f.input === e.target.id);
+  if (!f || f.path === "hld" || !state.wild) return;
+  if (wcMarkMine(f.path, e.target.value)) { wcDecorateForm(); scheduleSaveState(); }
+});
 function wcClosePop() { if (wcPopEl) wcPopEl.style.display = "none"; }
 function wcOpenPop(anchor, path) {
   if (!wcPopEl) {
@@ -1078,16 +1182,22 @@ function wcElementStyleSection(el, refs) {
   // the style fields
   const grid = wcEl("div", { class: "wc-style-grid" });
   for (const [k, label] of ELEMENT_STYLE_FIELDS) {
+    if (!wcShowShotField(k, el.style[k])) continue;   // camera & lens: composite images only
     const path = wcElPath(el, "style." + k);
     const inp = wcEl("input", { type: "text", placeholder: WC_STYLE_HINTS[k] || "", onkeydown: wcStop });
     inp.value = el.style[k] || "";
     inp.addEventListener("focus", () => { wcLastFocus = inp; });
-    inp.addEventListener("input", () => { if (inp.value.trim()) el.style[k] = inp.value; else delete el.style[k]; renderJSON(); });
+    let b = wcBadgeFor(path);
+    inp.addEventListener("input", () => {
+      if (inp.value.trim()) el.style[k] = inp.value; else delete el.style[k];
+      if (wcMarkMine(path, inp.value)) { const nb = wcBadgeFor(path); if (b) b.replaceWith(nb || wcEl("span")); else if (nb) inp.after(nb); b = nb; scheduleSaveState(); }
+      renderJSON();
+    });
     const lab = wcEl("label", {}, label);
-    const b = wcBadgeFor(path);
     grid.append(wcEl("div", { class: "wc-field" }, lab, wcEl("div", { class: "wc-in" }, inp, b)));
   }
   det.append(grid);
+  if (!wcComposite) det.append(wcEl("div", { class: "hint", style: { margin: "4px 0 0" } }, "Camera and lens are set for the whole image. ", wcCompositeToggle()));
   det.append(wcEl("div", { class: "hint" }, "These are added to the prompt as labelled sentences (“Lighting: …”). Any field — including the description — can use wildcards: ",
     wcEl("code", {}, "__colours__"), ", ", wcEl("code", {}, "{a|b}"), ", ", wcEl("code", {}, "{2$$__clothes/hats__}"), "."));
   // badge + focus tracking for the element's own text fields
@@ -1164,6 +1274,7 @@ function wcBuildMenu() {
     wcEl("label", { class: "toggle wc-mi", title: "When a template is applied, remove place, look, clothes and pose words it decides from the descriptions, by simple word matching. Off: descriptions are left as written — use 🔍 Check for clashes instead" },
       (() => { const c = wcEl("input", { type: "checkbox", checked: wcStripWords, onchange: () => { wcStripWords = c.checked; wcSave(WCS_STRIP_KEY, wcStripWords); } }); return c; })(),
       " Strip words the template decides"),
+    wcCompositeToggle(null, "wc-mi"),
     item("🔓 Clear locked picks", "Unlock every locked pick", wcClearLocks),
     wcEl("hr"),
     item("📚 Wildcard lists & rules…", "Edit, import, export and sync wildcard lists", () => wcOpenManager()),
@@ -1380,7 +1491,8 @@ function wcOpenTemplateEditor(t) {
     wcEl("div", { class: "wc-row", style: { margin: "10px 0 4px" } }, wcEl("b", {}, "Image"), insert, wcEl("span", { class: "hint", style: { margin: 0 } }, "Wildcards work everywhere: __list__, {a|b}, {2$$a|b|c}, ${var}")),
     wcEl("div", { class: "wc-2col" }, gDefs.map(([k, l]) => row(l, gInputs[k])), row("Colour palette", pal)),
     wcEl("div", { style: { margin: "12px 0 4px" } }, wcEl("b", {}, "Per element")),
-    wcEl("div", { class: "wc-2col" }, ELEMENT_STYLE_FIELDS.map(([k, l]) => row(l, eInputs[k])), row("Description prefix", eInputs.desc_prefix), row("Description suffix", eInputs.desc_suffix)),
+    wcEl("div", { class: "wc-2col" }, ELEMENT_STYLE_FIELDS.map(([k, l]) => { const r = row(l, eInputs[k]); r.dataset.shot = WC_SHOT_KEYS.includes(k) ? k : ""; if (!wcShowShotField(k, E[k])) r.style.display = "none"; return r; }), row("Description prefix", eInputs.desc_prefix), row("Description suffix", eInputs.desc_suffix)),
+    wcCompositeToggle(on => m.body.querySelectorAll("[data-shot]").forEach(r => { if (r.dataset.shot) r.style.display = on || eInputs[r.dataset.shot].value.trim() ? "" : "none"; })),
     castEd ? wcEl("details", { class: "gen-options", open: (t.cast || []).length ? true : undefined },
       wcEl("summary", {}, "Cast — extra elements this template adds by itself" + ((t.cast || []).length ? ` (${t.cast.length})` : "")),
       wcEl("div", { class: "hint", style: { marginTop: 0 } }, "“Apply to image” adds these as elements (a referee, a crowd, a score graphic…); every roll decides again whether each one shows, how many and — for “Anywhere” — where. Move, resize or lock one on the canvas and it's yours: it stays put and stops rolling."),
@@ -2114,6 +2226,7 @@ function wcInstallCSS() {
   .wc-example-note button { padding: 4px 9px; font-size: 11.5px; }
   .wc-badge { margin: 4px 0 0; padding: 2px 8px; font-size: 11px; line-height: 1.4; border-radius: 999px; background: rgba(99,102,241,.14); border: 1px solid rgba(99,102,241,.55); color: var(--text); }
   .wc-badge.unresolved { background: rgba(245,158,11,.16); border-color: #f59e0b; }
+  .wc-badge.mine { background: rgba(74,222,128,.12); border-color: rgba(74,222,128,.6); }
   .wc-badge:hover { transform: none; }
   .wc-pop { position: fixed; z-index: 300; display: none; background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 10px 12px 12px; box-shadow: 0 20px 60px -15px rgba(0,0,0,.85); max-height: 70vh; overflow: auto; }
   .wc-pop label { margin-top: 8px; }

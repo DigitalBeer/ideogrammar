@@ -100,7 +100,7 @@ Output ONLY a single JSON object (no markdown, no commentary) with EXACTLY this 
         "font": "OPTIONAL — typography style for text/logo elements only (e.g. 'bold geometric sans-serif lettering'); omit for non-text elements",
         "text": "OPTIONAL — text/logo elements only: the exact literal words to render, \\n between lines; omit for non-text elements",
         "tags": ["OPTIONAL", "2-5 short keywords for this element"],
-        "style": "OPTIONAL object with any of lighting, camera, lens, wardrobe, pose, environment, mood, extra: per-element style notes; keep any you are given unless asked to change them"
+        "style": "OPTIONAL object with any of lighting, wardrobe, pose, environment, mood, extra: per-element style notes (camera and lens belong to the whole image, in style_description.photo — only set them per element for a collage or a picture inside the picture); keep any you are given unless asked to change them"
       }
     ]
   }
