@@ -478,7 +478,7 @@ function wcRenderWizard() {
         wcEl("p", {}, wcEl("b", {}, "The subject itself"), " (who the person is) normally comes from each element's own description, written by you or by ✨ Generate. Use ", wcEl("b", {}, "Who / what"), " only if this template should supply the subject too.")),
       wcEl("div", { class: "wc-row" }, wcEl("b", {}, "Style these when applied to the image:"), types.map((ty, i) => wcEl("label", { class: "toggle" }, boxes[i], " " + names[ty]))));
     body.push(wcOverlapBox(t.global, t.element));
-    for (const [k, label, ph, help] of WC_WIZ_ELEMENT) body.push(wcWizSlot({ label, help, ph, value: t.element[k], suggest: WC_SLOT_SUGGEST["el." + k], scope: "e", key: k, onInput: v => { if (v) t.element[k] = v; else delete t.element[k]; } }));
+    for (const [k, label, ph, help] of WC_WIZ_ELEMENT.filter(([k]) => wcShowShotField(k, t.element[k]))) body.push(wcWizSlot({ label, help, ph, value: t.element[k], suggest: WC_SLOT_SUGGEST["el." + k], scope: "e", key: k, onInput: v => { if (v) t.element[k] = v; else delete t.element[k]; } }));
   } else if (w.step === 3) {
     t.vars = t.vars || {};
     const fields = wcWizFields();

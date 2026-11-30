@@ -590,6 +590,12 @@
       fromList = true;
     } else {
       cands = n.opts.map((o, k) => ({ k, w: o.w, guard: o.guard, body: o.body })).filter(o => guardHolds(o.guard, ctx));
+      // Every option is guarded and none fits: the field would silently come out empty.
+      if (!cands.length && n.opts.length > 1 && n.opts.every(o => o.guard)) {
+        const keys = Array.from(new Set(n.opts.flatMap(o => o.guard.map(c => c.key)).filter(Boolean)));
+        ctx.errors.push("No option fits in {" + n.opts.map(o => o.guard.map(c => "[" + c.key + c.op + (c.vals || []).join(",") + "]").join("")).join("|") + " …}: " +
+          keys.map(k => k + " is " + (ctx.vars[k] != null ? "“" + ctx.vars[k] + "”" : "not set")).join(", "));
+      }
     }
     if (!cands.length) return "";
     const rng = rngFor(ctx, id);
@@ -635,7 +641,11 @@
     const ctx = makeCtx(opts);
     for (const [name, src] of Object.entries((opts && opts.varDefs) || {})) {
       ctx.fieldSalt = ctx.salts["@var:" + name] || 0;
-      ctx.vars[name] = clean(evalSeq(parseCached(String(src)), "var:" + name, ctx));
+      // Template variables are rolled once per roll already, so "!" (keep the first
+      // pick, from the inline ${name=!…} syntax) means nothing here: drop it rather
+      // than make it part of the value ("!street" would match no guard).
+      const body = String(src).replace(/^\s*=?\s*!\s*/, "");
+      ctx.vars[name] = clean(evalSeq(parseCached(body), "var:" + name, ctx));
     }
     const values = {};
     for (const f of fields || []) {

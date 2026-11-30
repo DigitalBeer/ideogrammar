@@ -250,3 +250,22 @@ test("sport variable drives the guarded venue and sportswear lists", () => {
     assert.deepEqual(free.errors, []); assert.ok(free.text.length > 3);
   }
 });
+
+test("template variables: a leading ! is ignored (it's already one pick per roll)", () => {
+  for (let s = 1; s < 30; s++) {
+    const r = WC.resolveFields([{ path: "w", text: "{[setting=party] tops|[setting=street] coat}" }], { lists: {}, seed: s, varDefs: { setting: "!{party|street}" } });
+    assert.ok(["party", "street"].includes(r.vars.setting), r.vars.setting);
+    assert.ok(r.values.w === "tops" || r.values.w === "coat", r.values.w);
+    assert.deepEqual(r.errors, []);
+  }
+});
+
+test("a choice whose options are all ruled out by guards reports it instead of going blank silently", () => {
+  const r = WC.resolveFields([{ path: "w", text: "{[setting=party] tops|[setting=street] coat}" }], { lists: {}, seed: 1, varDefs: { setting: "home" } });
+  assert.equal(r.values.w, "");
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /setting is “home”/);
+  // an unguarded fallback option still fits: no error
+  const ok = WC.resolveFields([{ path: "w", text: "{[setting=party] tops|coat}" }], { lists: {}, seed: 1, varDefs: { setting: "home" } });
+  assert.equal(ok.values.w, "coat"); assert.deepEqual(ok.errors, []);
+});

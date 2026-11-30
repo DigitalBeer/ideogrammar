@@ -220,7 +220,7 @@ function wcCastEditor(cast, onInput) {
         desc, textRow,
         wcEl("details", { class: "wc-cast-style" }, wcEl("summary", {}, "Style for this one"),
           wcEl("label", { class: "toggle", title: "Also give it the outfit, pose, mood… set under Per element" }, styled, " Use the template's per-element style too"),
-          wcEl("div", { class: "wc-2col" }, ELEMENT_STYLE_FIELDS.map(([k, l]) => wcEl("div", { class: "wc-field" }, wcEl("label", {}, l), styleIn[k])))));
+          wcEl("div", { class: "wc-2col" }, ELEMENT_STYLE_FIELDS.filter(([k]) => wcShowShotField(k, d.style && d.style[k])).map(([k, l]) => wcEl("div", { class: "wc-field" }, wcEl("label", {}, l), styleIn[k])))));
       card.addEventListener("input", sync);
       card.addEventListener("change", sync);
       textRow.style.display = isText() ? "" : "none";
