@@ -342,6 +342,50 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json({"ok": True, "folder": os.path.dirname(path)})
 
+    def _delete_output(self):
+        """Delete render files from ComfyUI's output folder (🗑 in History / the viewer).
+        Body: {"files": [{"filename", "subfolder", "type"}]}. Only from this computer,
+        only inside ComfyUI's output (or temp) folder."""
+        if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            self._json_error(403, "Deleting files only works on the computer running the proxy")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            req = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
+        except (ValueError, UnicodeDecodeError):
+            self._json_error(400, "Bad request")
+            return
+        out = self._comfy_output_dir()
+        if not out:
+            self._json_error(404, "The proxy doesn't know ComfyUI's output folder, so it can't delete the file. Restart it with "
+                                  "--output-dir <ComfyUI>/output (or set COMFY_OUTPUT_DIR in comfy_proxy.env).")
+            return
+        results = []
+        for f in (req.get("files") or [])[:500]:
+            kind = str(f.get("type") or "output")
+            if kind not in ("output", "temp"):
+                results.append({"ok": False, "error": "not an output file"})
+                continue
+            root = out if kind == "output" else os.path.join(os.path.dirname(os.path.normpath(out)), "temp")
+            name, sub = str(f.get("filename") or ""), str(f.get("subfolder") or "")
+            parts = [x for x in (sub + "/" + name).replace("\\", "/").split("/") if x]
+            if not name or any(x in ("..", ".") or ":" in x for x in parts):
+                results.append({"filename": name, "ok": False, "error": "bad file name"})
+                continue
+            path = os.path.join(root, *parts)
+            if not self._inside(root, path):
+                results.append({"filename": name, "ok": False, "error": "outside the output folder"})
+                continue
+            if not os.path.isfile(path):
+                results.append({"filename": name, "ok": True, "existed": False})
+                continue
+            try:
+                os.remove(path)
+                results.append({"filename": name, "ok": True, "existed": True})
+            except OSError as e:
+                results.append({"filename": name, "ok": False, "error": str(e)})
+        self._send_json({"ok": all(r.get("ok") for r in results), "results": results})
+
     def _list_outputs(self):
         root = ARGS.output_dir
         if not root or not os.path.isdir(root):
@@ -895,6 +939,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/ideogrammar/reveal":
             self._reveal()
+            return
+        if p == "/ideogrammar/delete-output":
+            self._delete_output()
             return
         if p == "/ideogrammar/refimg":
             self._store_refimg()
