@@ -458,6 +458,18 @@
   .gallery .thumb.broken img { opacity: .25; }
   .gallery .thumb.broken::after { content: "⚠"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--danger); pointer-events: none; }
   .gallery .thumb.broken .thumb-del { opacity: 1; }   /* always show delete on broken thumbs */
+  /* blur: a render marked 🌫 is blurred everywhere it shows (thumb, Rendered output, viewer, layout backdrop) */
+  .gallery .thumb.blurred img, img.blurred { filter: blur(18px) saturate(.8); }
+  .gallery .thumb { overflow: hidden; }
+  .gallery .thumb .thumb-act { position: absolute; top: 2px; width: 15px; height: 15px; padding: 0; border: none; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 9px; line-height: 15px; text-align: center; cursor: pointer; opacity: 0; transition: opacity .12s, background .12s; }
+  .gallery .thumb .thumb-blur { right: 20px; } .gallery .thumb .thumb-bin { right: 38px; }
+  .gallery .thumb:hover .thumb-act { opacity: 1; }
+  .gallery .thumb .thumb-bin:hover { background: var(--danger); } .gallery .thumb .thumb-blur:hover { background: rgba(99,102,241,.9); }
+  .gallery .thumb.picked { outline: 3px solid #4ECDC4; outline-offset: -3px; }
+  .gallery .thumb.picked::after { content: "✓"; position: absolute; left: 3px; top: 2px; font-size: 11px; font-weight: 700; color: #0b1016; background: #4ECDC4; border-radius: 50%; width: 15px; height: 15px; line-height: 15px; text-align: center; }
+  .gallery-sel { display: none; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 4px 8px; font-size: 12px; }
+  .gallery-sel.on { display: flex; }
+  .gallery-sel button { padding: 3px 9px; font-size: 12px; }
 
   /* ---------- image viewer modal ---------- */
   .img-modal { position: relative; display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; max-width: 96vw; }
@@ -896,7 +908,7 @@
       </div>
       <div class="progress"><div id="renderBar"></div></div>
       <div class="render-row" style="display:flex; align-items:center; gap:8px;"><span class="status" id="renderStatus" style="flex:1;"></span><button id="renderCancel" title="Stop the current render on ComfyUI" style="display:none; padding:6px 12px;">✕ Cancel</button></div>
-      <div class="render-row"><button id="vectorizeBtn" title="Trace flat regions (text/logos/flat art) to vector, keep photographic parts as raster">⬡ Vectorize → SVG</button><button id="vecSettingsBtn" title="Vectorizer settings" style="padding:6px 10px;"><span class="bico">⚙</span></button><span class="status" id="vectorizeStatus" style="flex:1;"></span></div>
+      <div class="render-row"><button id="vectorizeBtn" title="Trace flat regions (text/logos/flat art) to vector, keep photographic parts as raster">⬡ Vectorize → SVG</button><button id="vecSettingsBtn" title="Vectorizer settings" style="padding:6px 10px;"><span class="bico">⚙</span></button><button id="renderBlurBtn" title="Blur or unblur this render everywhere it shows (B in the full-size viewer)" disabled>🌫 Blur</button><button id="renderDelBtn" title="Delete this render: its file in ComfyUI's output folder and its History entry" disabled>🗑</button><span class="status" id="vectorizeStatus" style="flex:1;"></span></div>
         </div>
       </div>
     </div>
@@ -915,6 +927,7 @@
       </div>
       <div class="tile-body history-body" id="historyBody">
         <div class="render-placeholder" id="galleryEmpty">No renders yet. Every render lands here — click one to show it in <b>Rendered output</b>, double-click to enlarge.</div>
+        <div class="gallery-sel" id="gallerySel"></div>
         <div class="gallery" id="gallery"></div>
         <div id="galleryPager" style="display:none; align-items:center; justify-content:center; gap:10px;">
           <button id="galleryPrev" style="padding:2px 10px; font-size:12px;">‹ Prev</button>
@@ -1267,6 +1280,8 @@
         <div class="img-grp">
           <a id="imgDownload" download title="Download this image">⤓ Download</a>
           <button id="imgReveal" title="Open the folder that holds this image (needs comfy_proxy.py running on this computer)">📂 Show in folder</button>
+          <button id="imgBlur" title="Blur or unblur this render everywhere it shows (B)">🌫 Blur</button>
+          <button id="imgDelete" title="Delete this render: its file in ComfyUI's output folder and its History entry (Delete key)">🗑 Delete</button>
         </div>
         <span class="spacer"></span>
         <button id="imgClose" title="Close (Esc)">✕ Close</button>
@@ -4677,6 +4692,7 @@ async function showResult(base, promptId) {
   toast("Render complete ✓", "ok");
   addRenderToHistory(entry);
   updatePromptPanel();
+  applyRenderBlur();
   ensureRefForEntry(entry);
 }
 // Summarise what a built workflow sends (see cwSentPrompt in comfy-workflows.js)
@@ -4883,6 +4899,7 @@ function clearRenderHistory() { renderHistory.length = 0; viewerIndex = 0; saveR
 // saved setup it may reference is untouched — those are managed in Settings.
 function deleteRenderEntry(i) {
   if (i < 0 || i >= renderHistory.length) return;
+  gallerySel.delete(renderHistory[i]);
   renderHistory.splice(i, 1);
   if (viewerIndex > i) viewerIndex--;
   viewerIndex = Math.max(0, Math.min(viewerIndex, renderHistory.length - 1));
@@ -4896,7 +4913,8 @@ function renderGallery() {
   const g = $("gallery");
   $("historyBody").classList.toggle("is-empty", !renderHistory.length);
   $("galleryCount").textContent = renderHistory.length || "";
-  if (!renderHistory.length) { g.innerHTML = ""; $("galleryPager").style.display = "none"; return; }
+  if (!renderHistory.length) { g.innerHTML = ""; $("galleryPager").style.display = "none"; gallerySel.clear(); drawGallerySel(); return; }
+  drawGallerySel();
   const btn = $("gallerySortBtn");
   if (btn) btn.textContent = gallerySort === "newest" ? "↓ Newest" : "↑ Oldest";
 
@@ -4910,9 +4928,9 @@ function renderGallery() {
   pageItems.forEach(i => {
     const it = renderHistory[i];
     const t = document.createElement("div");
-    t.className = "thumb" + (i === viewerIndex ? " active" : "") + (it.setupName ? " saved" : "");
+    t.className = "thumb" + (i === viewerIndex ? " active" : "") + (it.setupName ? " saved" : "") + (it.blur ? " blurred" : "") + (gallerySel.has(it) ? " picked" : "");
     t.dataset.i = i;
-    t.title = (it.setupName ? "Setup: " + it.setupName + " · " : "") + "Seed " + it.seed + " · " + it.aspect + (it.time ? " · " + it.time : "") + " — click to show, double-click to enlarge";
+    t.title = (it.setupName ? "Setup: " + it.setupName + " · " : "") + "Seed " + it.seed + " · " + it.aspect + (it.time ? " · " + it.time : "") + " — click to show, double-click to enlarge, Ctrl-click / Shift-click to select several";
     const im = document.createElement("img");
     im.src = viewUrl(it); im.alt = "render " + (i + 1); im.loading = "lazy";
     im.addEventListener("error", () => { t.classList.add("broken"); t.title = "Image unavailable — " + t.title; });
@@ -4926,7 +4944,21 @@ function renderGallery() {
     del.title = "Remove this render from the gallery";
     del.addEventListener("click", e => { e.stopPropagation(); deleteRenderEntry(i); });
     t.appendChild(del);
-    t.addEventListener("click", () => selectHistoryEntry(i));
+    const blur = document.createElement("button");
+    blur.className = "thumb-act thumb-blur"; blur.textContent = it.blur ? "👁" : "🌫";
+    blur.title = it.blur ? "Unblur this render" : "Blur this render";
+    blur.addEventListener("click", e => { e.stopPropagation(); setRenderBlur([it], !it.blur); });
+    t.appendChild(blur);
+    const bin = document.createElement("button");
+    bin.className = "thumb-act thumb-bin"; bin.textContent = "🗑";
+    bin.title = "Delete this render's file from ComfyUI's output folder (and remove it here)";
+    bin.addEventListener("click", e => { e.stopPropagation(); removeRenders([it], true); });
+    t.appendChild(bin);
+    t.addEventListener("click", e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { e.preventDefault(); galleryPick(it, e.shiftKey); return; }
+      if (gallerySel.size) { gallerySel.clear(); drawGallerySel(); }
+      selectHistoryEntry(i);
+    });
     t.addEventListener("dblclick", () => openImgModal(i));
     g.appendChild(t);
   });
@@ -4938,6 +4970,84 @@ function renderGallery() {
     $("galleryPrev").disabled = galleryPage === 0;
     $("galleryNext").disabled = galleryPage >= pages - 1;
   } else pager.style.display = "none";
+}
+/* ---- blur, delete files, multi-select (History / Rendered output / viewer) ---- */
+const gallerySel = new Set();   // selected history entries (Ctrl/Shift-click)
+let galleryAnchor = null;       // last entry Ctrl-clicked, for Shift ranges
+function galleryPick(it, range) {
+  if (range && galleryAnchor && renderHistory.includes(galleryAnchor)) {
+    const order = sortedIndices().map(i => renderHistory[i]);
+    const a = order.indexOf(galleryAnchor), b = order.indexOf(it);
+    for (const e of order.slice(Math.min(a, b), Math.max(a, b) + 1)) gallerySel.add(e);
+  } else {
+    if (gallerySel.has(it)) gallerySel.delete(it); else gallerySel.add(it);
+    galleryAnchor = it;
+  }
+  renderGallery();
+}
+function drawGallerySel() {
+  const bar = $("gallerySel");
+  for (const e of Array.from(gallerySel)) if (!renderHistory.includes(e)) gallerySel.delete(e);
+  bar.classList.toggle("on", gallerySel.size > 0);
+  if (!gallerySel.size) { bar.innerHTML = ""; return; }
+  const sel = Array.from(gallerySel), n = sel.length;
+  const btn = (label, title, fn) => { const b = document.createElement("button"); b.className = "bar-btn"; b.textContent = label; b.title = title; b.addEventListener("click", fn); return b; };
+  const lab = document.createElement("b"); lab.textContent = n + " selected";
+  bar.replaceChildren(lab,
+    btn("🌫 Blur", "Blur the selected renders", () => setRenderBlur(sel, true)),
+    btn("👁 Unblur", "Unblur the selected renders", () => setRenderBlur(sel, false)),
+    btn("✕ Remove from History", "Take them off this list; the image files stay", () => removeRenders(sel, false)),
+    btn("🗑 Delete files", "Delete their files from ComfyUI's output folder and take them off the list", () => removeRenders(sel, true)),
+    btn("Select all on this page", "", () => { sortedIndices().slice(galleryPage * GALLERY_PAGE_SIZE, (galleryPage + 1) * GALLERY_PAGE_SIZE).forEach(i => gallerySel.add(renderHistory[i])); renderGallery(); }),
+    btn("Clear selection", "", () => { gallerySel.clear(); renderGallery(); }));
+}
+// The render on show in Rendered output (its History entry).
+function shownRenderEntry() { const i = historyIndexOf(previewRenderRef); return i >= 0 ? renderHistory[i] : null; }
+// A blurred render is blurred everywhere it shows.
+function applyRenderBlur() {
+  const sh = shownRenderEntry(), on = !!(sh && sh.blur);
+  $("renderImg").classList.toggle("blurred", on);
+  $("backdropImg").classList.toggle("blurred", on);
+  $("renderBlurBtn").disabled = $("renderDelBtn").disabled = !sh;
+  $("renderBlurBtn").textContent = on ? "👁 Unblur" : "🌫 Blur";
+  const vi = $("imgOverlay").classList.contains("show") ? renderHistory[viewerIndex] : null, von = !!(vi && vi.blur);
+  $("imgFull").classList.toggle("blurred", von); $("imgFullBefore").classList.toggle("blurred", von);
+  $("imgBlur").textContent = von ? "👁 Unblur" : "🌫 Blur";
+}
+function setRenderBlur(entries, on) {
+  for (const e of entries) { if (!e) continue; if (on) e.blur = true; else delete e.blur; }
+  saveRenderHistory(); renderGallery(); applyRenderBlur();
+}
+// Take renders off History; withFiles also deletes their image files (through comfy_proxy.py).
+async function removeRenders(entries, withFiles) {
+  entries = entries.filter(e => renderHistory.includes(e));
+  if (!entries.length) return;
+  const n = entries.length, what = n === 1 ? "this render" : n + " renders";
+  let gone = entries;
+  if (withFiles) {
+    if (!confirm("Delete " + what + " for good?\n\nThe image file" + (n === 1 ? "" : "s") + " will be deleted from ComfyUI's output folder and taken off History. This can't be undone.")) return;
+    try {
+      const r = await fetch(dbBase() + "/ideogrammar/delete-output", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: entries.map(e => ({ filename: e.filename, subfolder: e.subfolder || "", type: e.type || "output" })) }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+      const res = j.results || [];
+      const bad = res.map((x, k) => x && x.ok ? null : (entries[k].filename + ": " + ((x && x.error) || "failed"))).filter(Boolean);
+      gone = entries.filter((e, k) => res[k] && res[k].ok);
+      if (bad.length) toast("Couldn't delete " + bad.length + " file" + (bad.length === 1 ? "" : "s") + " — " + bad[0], "bad");
+    } catch (err) {
+      toast("Couldn't delete the file" + (n === 1 ? "" : "s") + ": " + (err instanceof TypeError ? "open the editor through comfy_proxy.py (it does the deleting)" : err.message), "bad");
+      return;
+    }
+  }
+  const shown = shownRenderEntry(), viewing = $("imgOverlay").classList.contains("show") ? renderHistory[viewerIndex] : null;
+  for (const e of gone) { const i = renderHistory.indexOf(e); if (i >= 0) renderHistory.splice(i, 1); gallerySel.delete(e); }
+  viewerIndex = Math.max(0, Math.min(viewerIndex, renderHistory.length - 1));
+  saveRenderHistory();
+  if (shown && gone.includes(shown)) showRenderInPreview(null);
+  if (viewing && gone.includes(viewing)) { if (renderHistory.length) openImgModal(viewerIndex); else closeImgModal(); }
+  renderGallery(); applyRenderBlur();
+  if (gone.length) toast((withFiles ? "Deleted " : "Removed ") + (gone.length === 1 ? "1 render" : gone.length + " renders") + (withFiles ? "" : " from History (files kept)"), "ok");
 }
 function galleryGoTo(page) { galleryPage = page; renderGallery(); $("historyBody").scrollTop = 0; }
 // Show a history render in the Rendered output tile (and its prompt beside it).
@@ -5264,6 +5374,7 @@ async function refreshViewerImage(it) {
   try { u = await bakeRotated(viewUrl(it), deg); } catch (_) { u = viewUrl(it); }
   $("imgFull").src = u;
   $("imgDownload").href = u;
+  applyRenderBlur();
   $("imgDownload").download = "ideogram-" + it.seed + (deg ? "-rot" + deg : "") + ".png";
   imgCmpOn = canCmp;
   $("imgCmp").classList.toggle("cmp-on", canCmp);
@@ -5575,13 +5686,14 @@ function showRenderInPreview(ref) {
   if (!ref || !ref.filename || !comfyBase()) {
     el.style.display = "none"; el.removeAttribute("src");
     $("renderPlaceholder").style.display = "";
-    updateBackdrop();
+    updateBackdrop(); applyRenderBlur();
     return;
   }
   el.onload = () => { el.style.display = "block"; $("renderPlaceholder").style.display = "none"; updateBackdrop(); psRefreshMeta(); };
   el.onerror = () => { el.style.display = "none"; $("renderPlaceholder").style.display = ""; updateBackdrop(); };
   if (ref.rotation) bakeRotated(viewUrl(ref), ref.rotation).then(u => { el.src = u; }).catch(() => { el.src = viewUrl(ref); });
   else el.src = viewUrl(ref);
+  applyRenderBlur();
 }
 function applySetup(s, beforeImage, beforeRef) {
   if (!s) return;
@@ -6253,7 +6365,13 @@ document.addEventListener("keydown", e => {
   else if (e.key === "+" || e.key === "=") viewerZoom(vZoom * 1.25);
   else if (e.key === "-" || e.key === "_") viewerZoom(vZoom / 1.25);
   else if (e.key === "0") viewerZoom(1);
+  else if ((e.key === "b" || e.key === "B") && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) { const it = renderHistory[viewerIndex]; if (it) setRenderBlur([it], !it.blur); }
+  else if (e.key === "Delete" && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) { const it = renderHistory[viewerIndex]; if (it) removeRenders([it], true); }
 });
+$("imgBlur").addEventListener("click", () => { const it = renderHistory[viewerIndex]; if (it) setRenderBlur([it], !it.blur); });
+$("imgDelete").addEventListener("click", () => { const it = renderHistory[viewerIndex]; if (it) removeRenders([it], true); });
+$("renderBlurBtn").addEventListener("click", () => { const it = shownRenderEntry(); if (it) setRenderBlur([it], !it.blur); });
+$("renderDelBtn").addEventListener("click", () => { const it = shownRenderEntry(); if (it) removeRenders([it], true); });
 document.querySelectorAll("#modeSeg button").forEach(btn => {
   btn.addEventListener("click", () => { comfyCfg.mode = btn.dataset.mode; saveComfyCfg(); applyMode(); });
 });
